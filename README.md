@@ -1,5 +1,7 @@
 # Pushee for Zapier
 
+[![CI](https://github.com/pusheedotio/pushee-zapier/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pusheedotio/pushee-zapier/actions/workflows/ci.yml)
+
 A [Zapier Platform CLI](https://docs.zapier.com/platform/build-cli/overview) integration for Pushee. It is not listed in the Zapier App Directory: you push it as a **private** integration to your own Zapier account and use it there (and invite your team if you like).
 
 Built on `zapier-platform-core` / `zapier-platform-cli` **19.3.0** (Zapier runs these integrations on Node.js 22; the CLI needs Node.js 22 or newer locally).

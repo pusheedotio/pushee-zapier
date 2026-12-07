@@ -1,0 +1,88 @@
+name: Release
+
+# Releases the Zapier integration: tests, a GitHub release with the CHANGELOG section as notes, then
+# `zapier push` of this version to the Zapier Platform (only with a deploy key; promoting a version
+# to live stays a decision in the Zapier developer platform).
+# A push of a version tag (v1.2.3) runs it; to release a tag that already exists, run it by
+# hand: Actions, Release, Run workflow, enter the tag. Every step is safe to run again.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release, e.g. v1.2.3
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: refs/tags/${{ inputs.tag || github.ref_name }}
+
+  release:
+    name: GitHub release, Zapier
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - name: Check tag, version and CHANGELOG
+        id: check
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error::$TAG is not a version tag"; exit 1; }
+          expect() { [ "$2" = "$version" ] || { echo "::error::Tag $TAG, but $1 says '$2'"; exit 1; }; }
+          expect package.json "$(node -p "require('./package.json').version")"
+          top="$(sed -nE 's/^## \[?([0-9]+\.[0-9]+\.[0-9]+[^] ]*)\]?.*/\1/p' CHANGELOG.md | head -n 1)"
+          expect "the top CHANGELOG.md entry" "$top"
+          awk '/^## /{n++; if (n == 2) exit; next} n == 1' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          title="Pushee for Zapier $VERSION"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            pre=(); case "$VERSION" in *-*) pre=(--prerelease) ;; esac
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$title" \
+              --notes-file "$RUNNER_TEMP/notes.md" ${pre[@]+"${pre[@]}"}
+          fi
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Push to the Zapier Platform
+        env:
+          ZAPIER_DEPLOY_KEY: ${{ secrets.ZAPIER_DEPLOY_KEY }}
+          ZAPIER_APP_ID: ${{ vars.ZAPIER_APP_ID }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ZAPIER_DEPLOY_KEY" ] || [ -z "$ZAPIER_APP_ID" ]; then
+            echo "::notice title=Zapier push skipped::$VERSION was not pushed: set the repository secret ZAPIER_DEPLOY_KEY and the repository variable ZAPIER_APP_ID."
+            exit 0
+          fi
+          npm ci
+          printf '{"id": %s, "key": "App%s"}\n' "$ZAPIER_APP_ID" "$ZAPIER_APP_ID" > .zapierapprc
+          npx zapier-platform push
+          echo "::notice title=Pushed to Zapier::Version $VERSION is uploaded; promote it in the Zapier developer platform (or zapier-platform promote $VERSION) to make it live."
