@@ -1,0 +1,9 @@
+node_modules/
+build/
+*.zip
+coverage/
+# Zapier CLI state and credentials: never commit.
+.zapierapprc
+.zapierrc
+.env
+.environment
